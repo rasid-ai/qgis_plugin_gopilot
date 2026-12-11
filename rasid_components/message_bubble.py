@@ -868,9 +868,12 @@ class MessageBubble(QFrame):
     def style_for(self, url, filename=None):
         """The SLD the API sent for this result, or None.
 
-        Rasters do not have one: their colour is applied server-side while
-        the tile pyramid is built, and the website displays that pyramid
-        rather than styling anything. See :mod:`~.tiles`.
+        Vectors and rasters both carry one. A raster's is a
+        ``RasterSymbolizer``/``ColorMap``, which :func:`~.layer_style.apply_sld`
+        rebuilds as a pseudocolour renderer, because QGIS will not load SLD
+        onto a raster itself. Older results, and the production API before
+        it caught up with beta, send null for rasters; those load in QGIS's
+        default grey stretch.
         """
         entry = self.file_entry(url, filename)
         return entry.get("sld") if entry else None
@@ -1226,7 +1229,19 @@ class MessageBubble(QFrame):
                     self._add_image_result(url, filename)
                 else:
                     self._add_layer_result(url, filename)
-                    self._add_styled_view_result(url, filename)
+                    # The "Add styled view" (XYZ/TMS tile pyramid) control is
+                    # switched off. Rasters now carry an SLD — served on beta
+                    # since Dec 2026 — and the GeoTIFF button above applies it
+                    # through layer_style.apply_sld, so the data itself
+                    # arrives coloured. That makes the tile view redundant, and
+                    # it was the slow option: every pan and zoom pulls tiles
+                    # over the user's connection, where the GeoTIFF is fetched
+                    # once. Measured on a beta result (file 4752): unstyled
+                    # mean saturation 0.0, with its SLD 161.8, identical on
+                    # QGIS 3.36.3 and 4.0.1.
+                    # Kept, not deleted: the method and tiles.py still work and
+                    # are still tested; uncomment this line to offer it again.
+                    # self._add_styled_view_result(url, filename)
             if files and prefs.get_bool(prefs.AUTO_LOAD_LAYERS):
                 self._auto_load()
 
@@ -1296,6 +1311,9 @@ class MessageBubble(QFrame):
 
     def _add_styled_view_result(self, url, filename):
         """"Add styled view", for a raster whose pyramid is built.
+
+        CURRENTLY NOT OFFERED: the call in ``set_content`` is commented out
+        now that rasters are styled from their SLD. See the note there.
 
         The GeoTIFF above is the DATA — real values, queryable, analysable,
         and in QGIS's own grey stretch because a raster result carries no

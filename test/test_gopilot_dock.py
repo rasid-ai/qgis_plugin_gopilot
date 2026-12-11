@@ -3526,16 +3526,32 @@ class StyledTilesTest(unittest.TestCase):
                 out.append(widget.text().strip())
         return out
 
-    def test_a_ready_raster_offers_both_the_data_and_the_view(self):
-        """Two controls, because they answer different questions.
+    def test_a_ready_raster_offers_only_the_file_for_now(self):
+        """The styled view is switched off: rasters are coloured by SLD.
 
-        The GeoTIFF is the data — queryable, analysable. The pyramid is the
-        picture. Neither substitutes for the other.
+        Even with a fully built pyramid, the only control is the GeoTIFF,
+        which arrives already coloured by its SLD. The tile view streamed
+        over the user's connection on every pan and zoom. Re-enabling it is
+        uncommenting one line in ``set_content``; this test then goes red, on
+        purpose, so that change is made knowingly.
         """
-        texts = self._buttons(self._bubble(self.READY))
-        self.assertEqual(len(texts), 2, texts)
+        bubble = self._bubble(self.READY)
+        texts = self._buttons(bubble)
+        self.assertEqual(len(texts), 1, texts)
         self.assertIn("ndvi_20261120.tif", texts[0])
-        self.assertIn("styled view", texts[1])
+        self.assertFalse(
+            [c for c in bubble._downloads if "styled" in c._idle_text])
+
+    def _styled_controller(self, bubble):
+        """Build the (currently unoffered) styled-view control directly.
+
+        The bubble no longer adds it, but the code is kept for switching
+        back, so it keeps its tests rather than rotting untested.
+        """
+        bubble._add_styled_view_result(self.URL, "ndvi_20261120.tif")
+        styled = [c for c in bubble._downloads if "styled" in c._idle_text]
+        self.assertEqual(len(styled), 1)
+        return styled[0]
 
     def test_an_unready_raster_offers_only_the_file(self):
         texts = self._buttons(
@@ -3549,11 +3565,8 @@ class StyledTilesTest(unittest.TestCase):
 
     def test_the_styled_view_does_not_download_anything(self):
         """QGIS fetches the tiles itself; there is nothing for us to get."""
-        bubble = self._bubble(self.READY)
-        styled = [c for c in bubble._downloads
-                  if "styled" in c._idle_text]
-        self.assertEqual(len(styled), 1)
-        self.assertFalse(styled[0]._needs_download)
+        controller = self._styled_controller(self._bubble(self.READY))
+        self.assertFalse(controller._needs_download)
 
     def test_the_busy_label_paints_before_the_work_starts(self):
         """Adding tiles blocks on the network, so the label must land first.
@@ -3565,9 +3578,7 @@ class StyledTilesTest(unittest.TestCase):
         deferred by one event-loop turn: after the click the button must
         already read "Adding…" with the layer not yet attempted.
         """
-        bubble = self._bubble(self.READY)
-        controller = [c for c in bubble._downloads
-                      if "styled" in c._idle_text][0]
+        controller = self._styled_controller(self._bubble(self.READY))
 
         attempts = []
         controller._add_layer = lambda path: attempts.append(path)
@@ -3582,9 +3593,7 @@ class StyledTilesTest(unittest.TestCase):
 
     def test_a_bubble_torn_down_mid_turn_is_not_touched(self):
         """The deferred turn is long enough for the page to go away."""
-        bubble = self._bubble(self.READY)
-        controller = [c for c in bubble._downloads
-                      if "styled" in c._idle_text][0]
+        controller = self._styled_controller(self._bubble(self.READY))
         attempts = []
         controller._add_layer = lambda path: attempts.append(path)
 
@@ -3758,6 +3767,91 @@ class RasterStylingTest(unittest.TestCase):
         layer, applied = self._styled("banded.tif", sld, bands=3)
         self.assertTrue(applied)
         self.assertEqual(layer.renderer().band(), 2)
+
+    #: Verbatim from beta.api.rasid.ai, file 4754 (a NISAR HHHH dB raster),
+    #: Dec 2026: the first raster SLD the API ever sent. Note the shape — a
+    #: default-namespaced root with ``sld:``-prefixed children, ``UserLayer``
+    #: rather than ``NamedLayer``, and the band named explicitly.
+    BETA_SLD = (
+        '<?xml version="1.0" encoding="UTF-8"?><StyledLayerDescriptor '
+        'xmlns="http://www.opengis.net/sld" xmlns:sld="http://www.opengis.net'
+        '/sld" xmlns:gml="http://www.opengis.net/gml" xmlns:ogc="http://www.'
+        'opengis.net/ogc" version="1.0.0"><UserLayer><sld:LayerFeature'
+        'Constraints><sld:FeatureTypeConstraint/></sld:LayerFeatureConstraints>'
+        '<sld:UserStyle><sld:Name>continuous</sld:Name><sld:FeatureTypeStyle>'
+        '<sld:Rule><sld:RasterSymbolizer><sld:ChannelSelection><sld:GrayChannel>'
+        '<sld:SourceChannelName>1</sld:SourceChannelName></sld:GrayChannel>'
+        '</sld:ChannelSelection><sld:ColorMap type="ramp">'
+        '<sld:ColorMapEntry quantity="-29.208870" color="#440154" label="-29.2089"/>'
+        '<sld:ColorMapEntry quantity="-25.317111" color="#482878" label="-25.3171"/>'
+        '<sld:ColorMapEntry quantity="-21.425352" color="#3e4989" label="-21.4254"/>'
+        '<sld:ColorMapEntry quantity="-17.533592" color="#31688e" label="-17.5336"/>'
+        '<sld:ColorMapEntry quantity="-13.641833" color="#26828e" label="-13.6418"/>'
+        '<sld:ColorMapEntry quantity="-9.750074" color="#1f9e89" label="-9.7501"/>'
+        '<sld:ColorMapEntry quantity="-5.858315" color="#35b779" label="-5.8583"/>'
+        '<sld:ColorMapEntry quantity="-1.966555" color="#6ece58" label="-1.9666"/>'
+        '<sld:ColorMapEntry quantity="1.925204" color="#b5de2b" label="1.9252"/>'
+        '<sld:ColorMapEntry quantity="5.816963" color="#fde725" label="5.8170"/>'
+        '</sld:ColorMap></sld:RasterSymbolizer></sld:Rule></sld:FeatureTypeStyle>'
+        '</sld:UserStyle></UserLayer></StyledLayerDescriptor>')
+
+    def test_the_document_beta_actually_sends(self):
+        """The real payload, not a hand-written approximation of one."""
+        from qgis.core import QgsSingleBandPseudoColorRenderer
+        layer, applied = self._styled("beta.tif", self.BETA_SLD)
+        self.assertTrue(applied)
+        self.assertIsInstance(layer.renderer(),
+                              QgsSingleBandPseudoColorRenderer)
+        self.assertEqual(layer.renderer().band(), 1)
+        stops = self._stops(layer)
+        self.assertEqual(len(stops), 10)
+        self.assertEqual(stops[0], (-29.209, "#440154", "-29.2089"))
+        self.assertEqual(stops[-1], (5.817, "#fde725", "5.8170"))
+
+    def test_opening_the_symbology_dialog_keeps_the_sld(self):
+        """The dialog used to re-classify the style away on sight.
+
+        Reported from a real session: the map showed the SLD's colours, but
+        Layer Properties > Symbology showed QGIS's default ramp over the
+        data's own min/max, and OK wrote that back. The renderer's
+        classification range was NaN, which the widget treats as unset.
+        """
+        from qgis.gui import QgsSingleBandPseudoColorRendererWidget
+        layer, applied = self._styled("dialog.tif", self.BETA_SLD)
+        self.assertTrue(applied)
+        widget = QgsSingleBandPseudoColorRendererWidget(layer, layer.extent())
+        self.addCleanup(widget.deleteLater)
+        for _ in range(10):
+            QGIS_APP.processEvents()
+        shown = widget.renderer()
+        stops = [(round(item.value, 3), item.color.name().lower())
+                 for item in shown.shader().rasterShaderFunction()
+                 .colorRampItemList()]
+        self.assertEqual(len(stops), 10, stops)
+        self.assertEqual(stops[0], (-29.209, "#440154"))
+        self.assertEqual(stops[-1], (5.817, "#fde725"))
+        self.assertAlmostEqual(shown.classificationMin(), -29.20887, 4)
+        self.assertAlmostEqual(shown.classificationMax(), 5.816963, 4)
+
+    def test_the_geotiff_button_path_applies_the_raster_sld(self):
+        """``add_layer_to_qgis`` is what "Add X to QGIS" calls.
+
+        This is the path that replaced the tile view, so it is checked as a
+        whole: the layer that lands in the project is the coloured one.
+        """
+        from qgis.core import QgsProject, QgsSingleBandPseudoColorRenderer
+        from rasid_components.message_bubble import add_layer_to_qgis
+        before = set(QgsProject.instance().mapLayers())
+        add_layer_to_qgis(self._raster("button.tif"), "button_raster",
+                          sld=self.BETA_SLD)
+        added = [layer for key, layer in
+                 QgsProject.instance().mapLayers().items()
+                 if key not in before]
+        self.addCleanup(lambda: QgsProject.instance().removeMapLayers(
+            [layer.id() for layer in added]))
+        self.assertEqual(len(added), 1)
+        self.assertIsInstance(added[0].renderer(),
+                              QgsSingleBandPseudoColorRenderer)
 
     # ── the guards ──────────────────────────────────────────────────────────
     def test_an_rgb_raster_is_left_alone(self):

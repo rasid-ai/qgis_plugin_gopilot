@@ -57,7 +57,7 @@ Use Windows-style paths as arguments.
 ## 2. Running the checks
 
 ```bash
-# the whole suite (445 tests) — run on BOTH versions
+# the whole suite (450 tests) — run on BOTH versions
 "C:/Program Files/QGIS 3.36.3/bin/python-qgis.bat" scripts/run_tests.py
 "C:/Program Files/QGIS 4.0.1/bin/python-qgis.bat"  scripts/run_tests.py
 
@@ -161,25 +161,32 @@ Two traps that have each produced a wrong conclusion:
   with `QgsExpression` instead. Measuring it the other way produced "0 of 3
   features drawn" for a *working* style.
 
-### Rasters — the server already styled them
+### Rasters — styled from their SLD
 
-**There is no raster SLD, and there never was.** `sld` is null for rasters.
-`symbology` and `style_config` exist in the web app's schema and are read by no
-line of it. The colour is baked in **server-side while the tile pyramid is
-built**, and the website simply displays that pyramid.
+**Rasters now carry an SLD** (beta API, since Dec 2026; production sent null
+until it catches up). What beta sends: `UserLayer` → `RasterSymbolizer` with
+`GrayChannel`/`SourceChannelName` 1 and a `ColorMap type="ramp"`.
 
-So the plugin does not style rasters either. It offers two controls:
+`loadSldStyle` **refuses raster layers** ("Layer type 1 not supported"), so
+`layer_style.apply_sld` reads the `ColorMap` itself and builds a
+`QgsSingleBandPseudoColorRenderer`. The GeoTIFF button (`Add ndvi.tif to
+QGIS`) applies it, so the data arrives coloured *and* stays queryable. A
+raster with a null `sld` still loads in QGIS's grey stretch.
 
-| Control | What it is |
-|---|---|
-| `Add ndvi.tif to QGIS` | the GeoTIFF — real values, queryable, and grey, because QGIS applies its own stretch |
-| `Add styled view` | the pyramid — the server's colours, pixel for pixel; an **image** only |
+`symbology` and `style_config` exist in the web app's schema and are read by
+no line of it.
 
-Both are offered because they answer different questions. A tile layer cannot
-be queried, analysed or re-symbolised; the GeoTIFF cannot show you the
-server's colouring.
+### The tile "styled view" — switched off, kept
 
-[`tiles.py`](rasid_components/tiles.py) builds the styled view, and **three
+The website shows rasters as a tile pyramid with the colour baked in
+server-side. The plugin used to offer it as `Add styled view`. That call is
+**commented out** in `MessageBubble.set_content`, because tiles stream over
+the user's connection on every pan and zoom, and the SLD makes them
+redundant. The method, `tiles.py` and their tests are kept. To bring the view
+back, uncomment that one line; `test_a_ready_raster_offers_only_the_file_for_now`
+then fails, which is intended.
+
+If it comes back: [`tiles.py`](rasid_components/tiles.py) builds the styled view, and **three
 separate things each make it load successfully and draw nothing**:
 
 1. **The rows are TMS.** gdal2tiles writes TMS unless given `--xyz`, and this
@@ -335,7 +342,7 @@ line up) — use it for any source-scanning assertion.
 | `rasid_components/processes_page.py` | the Processes/Solutions pane |
 | `rasid_components/prefs.py` | `QSettings` wrapper; preference keys |
 | `rasid_components/dependencies/` | the bundled venv and its manager |
-| `test/test_gopilot_dock.py` | the bulk of the suite (~445 tests) |
+| `test/test_gopilot_dock.py` | the bulk of the suite (~450 tests) |
 | `scripts/` | test runner and the two smoke scripts |
 
 ### Streaming
@@ -356,8 +363,6 @@ answer to the current prompt.
   still mentions `make test` in its docstring, which is now only history.
   (`help/` has its own Sphinx `Makefile`; it is documentation scaffolding, not
   read at runtime, and is correctly left out of the built zip.)
-- `metadata.txt` points `repository` at `rasid-ai/qgis_gopilot`; the actual
-  remote is `rasid-ai/qgis_plugin_gopilot`.
 
 ---
 

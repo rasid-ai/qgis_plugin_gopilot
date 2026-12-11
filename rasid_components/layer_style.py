@@ -37,6 +37,16 @@ needed: there, raster results are pre-rendered TMS tiles with the colouring
 already baked into the images, so the browser never sees a raster SLD. The
 plugin downloads the raw GeoTIFF instead, so without this it shows QGIS's
 default grey stretch where the website shows a colour ramp.
+
+This is now THE way rasters are coloured in the plugin. The API started
+sending a raster SLD (beta, Dec 2026); before that ``sld`` was always null for
+rasters and the plugin offered the server's tile pyramid as a separate
+"styled view". That control is switched off in ``message_bubble`` because
+tiles stream over the user's connection on every pan and zoom. What beta
+sends, measured on real results: ``UserLayer`` → ``RasterSymbolizer`` with
+``GrayChannel``/``SourceChannelName`` 1 and a ten-stop ``ColorMap
+type="ramp"`` (viridis, or a grey ramp), ``sld:``-prefixed inside a
+default-namespaced root. All of that is covered below.
 """
 
 import os
@@ -290,10 +300,50 @@ def _raster_renderer(layer, symbolizer):
     shader_function.setColorRampItemList(
         [item(value, colour, label) for value, colour, label in stops])
 
+    # PIN THE RANGE TO THE DOCUMENT'S, or the first look at the style undoes
+    # it. A renderer built from bare stops has classificationMin/Max = NaN,
+    # and QGIS's Symbology dialog reads NaN as "no range yet": it computes
+    # one from the data and RE-CLASSIFIES with its own default ramp. Measured
+    # on 3.36.3 and 4.0.1 with beta file 4766: the layer held the SLD's 10
+    # stops (-1..1, RdYlGn), the opened dialog showed 5 stops from the data
+    # minimum, and OK/Apply wrote those over the layer, losing the SLD.
+    # With the range pinned, the dialog shows the 10 stops unchanged.
+    low, high = stops[0][0], stops[-1][0]
+    shader_function.setMinimumValue(low)
+    shader_function.setMaximumValue(high)
+    ramp = _gradient(stops)
+    if ramp is not None:
+        # So the dialog's ramp picker shows the SLD's colours, and its
+        # Classify button re-classifies with them rather than its default.
+        shader_function.setSourceColorRamp(ramp)
+
     shader = QgsRasterShader()
     shader.setRasterShaderFunction(shader_function)
-    return QgsSingleBandPseudoColorRenderer(
+    shader.setMinimumValue(low)
+    shader.setMaximumValue(high)
+    renderer = QgsSingleBandPseudoColorRenderer(
         layer.dataProvider(), band, shader)
+    renderer.setClassificationMin(low)
+    renderer.setClassificationMax(high)
+    return renderer
+
+
+def _gradient(stops):
+    """The sorted stops as a ``QgsGradientColorRamp``, or None.
+
+    Stop positions are the quantities rescaled to 0..1. A single stop, or
+    stops that all share one quantity, give no span to scale over.
+    """
+    try:
+        from qgis.core import QgsGradientColorRamp, QgsGradientStop
+    except ImportError:             # pragma: no cover
+        return None
+    low, high = stops[0][0], stops[-1][0]
+    if len(stops) < 2 or high <= low:
+        return None
+    inner = [QgsGradientStop((value - low) / (high - low), colour)
+             for value, colour, _ in stops[1:-1]]
+    return QgsGradientColorRamp(stops[0][1], stops[-1][1], False, inner)
 
 
 def _band(layer, symbolizer):
