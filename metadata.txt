@@ -4,30 +4,38 @@
 
 [general]
 name=GoPilot 
-qgisMinimumVersion=3.0
+qgisMinimumVersion=3.36
 qgisMaximumVersion=4.99
 description=Run cloud-based geospatial analysis and satellite workflows from Rasid. 
-version=0.2.5
+version=0.3.0
 author=RASID 
 email=info@rasid.ai
 
 about=Run cloud-based geospatial analysis and satellite processing workflows from Rasid directly within QGIS, enabling users to access advanced remote sensing tools without local computation. Fetch imagery from well-known satellite providers such as Sentinel-1, Sentinel-2, Mapbox, and Planet, or use your own data. Select your area of interest and apply AI-powered models for tasks including cloud detection, wheat detection, banana field monitoring, and scene parsing. The plugin simplifies complex workflows into an easy-to-use interface, allowing users to quickly generate insights, maps, and ready-to-use geospatial outputs.
 
-tracker=https://github.com/rasid-ai/qgis_gopilot/issues
-repository=https://github.com/rasid-ai/qgis_gopilot
+tracker=https://github.com/rasid-ai/qgis_plugin_gopilot/issues
+repository=https://github.com/rasid-ai/qgis_plugin_gopilot
 # End of mandatory metadata
 
 # Recommended items:
 
 hasProcessingProvider=no
-changelog=0.2.5 - Fix shapefile downloads, improve new chat session creation, and separate GoPilot and Solutions layers into distinct groups 
+supportsQt6=True
+changelog=0.3.0
+    - Redesigned interface on a shared design system matching the RASID web app, in light and dark themes
+    - Result layers arrive styled with the server's style (SLD): vectors, and rasters when a style is provided
+    - New result layers are added on top of the layer tree
+    - Opening a past chat scrolls to the latest message
+    - Runs on QGIS 4 (Qt6) as well as QGIS 3
+    - Many fixes from user feedback
+    0.2.5 - Fix shapefile downloads, improve new chat session creation, and separate GoPilot and Solutions layers into distinct groups 
 
 # Tags are comma separated with spaces allowed
 tags=AI, satellite, remote sensing, earth observation, cloud processing, machine learning, sentinel, analysis, geospatial, imagery, raster, planet, mapbox, copernicus, EO, workflow, automation
 
-homepage=https://github.com/rasid-ai/qgis_gopilot#readme
+homepage=https://github.com/rasid-ai/qgis_plugin_gopilot#readme
 category=Plugins
-icon=rasid_logo.svg
+icon=gopilot-mark.svg
 # experimental flag
 experimental=False
 
@@ -39,7 +47,7 @@ deprecated=False
 # Check the documentation for more information.
 # plugin_dependencies=
 
-Category of the plugin: Raster, Vector, Database or Web
+# Category of the plugin: Raster, Vector, Database or Web
 # category=
 
 # If the plugin can run on QGIS Server.
