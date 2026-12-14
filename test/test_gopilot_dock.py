@@ -3604,6 +3604,64 @@ class StyledTilesTest(unittest.TestCase):
         self.assertEqual(attempts, [])
 
 
+class PluginRepositoryScanTest(unittest.TestCase):
+    """What plugins.qgis.org's Bandit scan blocks, caught before uploading.
+
+    0.3.0 was BLOCKED on these three patterns. Bandit is not in QGIS's
+    Python, so this checks for them directly; it is an early warning and not
+    a replacement for the real scan described in AGENTS.md section 2.
+    """
+
+    def _problems(self, source, name="x.py"):
+        import ast
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            modules = []
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            if any(m.split(".")[0] == "xml" for m in modules):
+                found.append(f"{name}:{node.lineno} imports xml")
+            if (isinstance(node, ast.Attribute)
+                    and node.attr in ("md5", "sha1")):
+                found.append(f"{name}:{node.lineno} weak hash {node.attr}")
+            if isinstance(node, ast.ExceptHandler):
+                broad = node.type is None or (
+                    isinstance(node.type, ast.Name)
+                    and node.type.id in ("Exception", "BaseException"))
+                if (broad and len(node.body) == 1
+                        and isinstance(node.body[0], ast.Pass)):
+                    found.append(f"{name}:{node.lineno} silent except/pass")
+        return found
+
+    def test_the_check_itself_works(self):
+        for bad in ("import xml.etree.ElementTree as E",
+                    "from xml.etree import ElementTree",
+                    "import hashlib\nhashlib.md5(b'')",
+                    "try:\n    f()\nexcept Exception:\n    pass",
+                    "try:\n    f()\nexcept:\n    pass"):
+            self.assertEqual(len(self._problems(bad)), 1, bad)
+        self.assertEqual(
+            self._problems("try:\n    f()\nexcept OSError:\n    pass"), [])
+
+    def test_shipped_code_has_none_of_the_blocked_patterns(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        paths = [os.path.join(root, name)
+                 for name in ("__init__.py", "rasid_plugin.py")]
+        for folder, _dirs, names in os.walk(
+                os.path.join(root, "rasid_components")):
+            paths += [os.path.join(folder, n) for n in names
+                      if n.endswith(".py")]
+        self.assertGreater(len(paths), 30, "the walk found too few files")
+        problems = []
+        for path in paths:
+            with open(path, encoding="utf-8") as handle:
+                problems += self._problems(
+                    handle.read(), os.path.relpath(path, root))
+        self.assertEqual(problems, [])
+
+
 class RasterStylingTest(unittest.TestCase):
     """Raster results get their colour map, by translating it ourselves.
 
@@ -3884,6 +3942,25 @@ class RasterStylingTest(unittest.TestCase):
   </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
 </StyledLayerDescriptor>"""
         layer, applied = self._styled("nomap.tif", sld)
+        self.assertFalse(applied)
+
+    def test_a_document_declaring_a_dtd_is_refused(self):
+        """Entities can only be declared in a DTD, and no SLD needs one.
+
+        The document is otherwise valid, so the refusal is what is tested
+        and not some other fault in it. The layer keeps QGIS's rendering.
+        """
+        sld = self.NDVI_SLD.replace(
+            "<StyledLayerDescriptor",
+            '<!DOCTYPE s [<!ENTITY x SYSTEM "file:///C:/Windows/win.ini">]>'
+            "<StyledLayerDescriptor", 1)
+        layer, applied = self._styled("dtd.tif", sld)
+        self.assertFalse(applied)
+
+    def test_broken_xml_is_refused_not_half_applied(self):
+        """Cut off AFTER the first stops, so a partial style was available."""
+        cut = self.BETA_SLD.index("</sld:ColorMap>")
+        layer, applied = self._styled("cut.tif", self.BETA_SLD[:cut])
         self.assertFalse(applied)
 
     def test_entries_with_unusable_values_are_dropped_not_fatal(self):

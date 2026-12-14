@@ -51,20 +51,87 @@ default-namespaced root. All of that is covered below.
 
 import os
 import tempfile
-import xml.etree.ElementTree as ElementTree
 
 from .logger import debug_print
 
-#: SLD namespaces vary ("sld:" prefixed, default-namespaced, or bare), so
-#: elements are matched on LOCAL name throughout, the same way the website's
-#: own converter does it.
-def _local(tag):
-    return tag.rsplit("}", 1)[-1]
+class _Node:
+    """One XML element: local name, attributes, leading text, children.
+
+    SLD namespaces vary ("sld:" prefixed, default-namespaced, or bare), so
+    only the LOCAL name is kept and everything is matched on that, the same
+    way the website's own converter does it.
+    """
+
+    __slots__ = ("name", "attributes", "text", "children")
+
+    def __init__(self, name, attributes):
+        self.name = name
+        self.attributes = attributes
+        self.text = ""
+        self.children = []
+
+    def get(self, key):
+        return self.attributes.get(key)
+
+    def iter(self):
+        """This node and every descendant, in document order.
+
+        A stack rather than recursion, so a deeply nested document cannot
+        raise RecursionError out of a style that is meant never to fail.
+        """
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            yield node
+            stack.extend(reversed(node.children))
+
+
+def _parse_xml(text):
+    """The document's root :class:`_Node`, or None if it cannot be used.
+
+    Read with Qt's ``QXmlStreamReader`` rather than Python's ``xml`` package:
+    the SLD comes off the network, the standard-library parsers are
+    documented as open to entity-expansion attacks, and the QGIS plugin
+    repository BLOCKS an upload that imports them (it blocked 0.3.0). The
+    usual answer, ``defusedxml``, would be one more package to install on
+    every user's machine; Qt is already there.
+
+    A DTD is refused outright. Entities can only be declared in one, and no
+    SLD needs it, so this closes the whole class rather than limiting it.
+    """
+    from qgis.PyQt.QtCore import QXmlStreamReader
+
+    reader = QXmlStreamReader(text)
+    root = None
+    open_nodes = []
+    while not reader.atEnd():
+        reader.readNext()
+        if reader.isDTD():
+            debug_print("[GoPilot] SLD refused: it declares a DTD")
+            return None
+        if reader.isStartElement():
+            node = _Node(reader.name(), {
+                attribute.name(): attribute.value()
+                for attribute in reader.attributes()})
+            if open_nodes:
+                open_nodes[-1].children.append(node)
+            else:
+                root = node
+            open_nodes.append(node)
+        elif reader.isEndElement():
+            open_nodes.pop()
+        elif (reader.isCharacters() and open_nodes
+                and not open_nodes[-1].children):
+            open_nodes[-1].text += reader.text()
+    if reader.hasError():
+        debug_print(f"[GoPilot] SLD will not parse: {reader.errorString()}")
+        return None
+    return root
 
 
 def _find_all(node, name):
     """Every descendant whose local name is ``name``, document order."""
-    return [child for child in node.iter() if _local(child.tag) == name]
+    return [child for child in node.iter() if child.name == name]
 
 
 def _first(node, name):
@@ -173,14 +240,16 @@ def apply_sld(layer, sld_xml):
             if previous is not None:
                 try:
                     layer.setRenderer(previous)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    debug_print(f"[GoPilot] Could not restore the previous "
+                                f"renderer: {exc}")
             return False
 
         try:
             layer.triggerRepaint()
-        except Exception:
-            pass        # the style is applied; a repaint is a nicety
+        except Exception as exc:
+            # The style is applied; a repaint is a nicety.
+            debug_print(f"[GoPilot] Repaint after styling failed: {exc}")
         return True
     except Exception as exc:
         debug_print(f"[GoPilot] SLD failed: {type(exc).__name__}: {exc}")
@@ -194,10 +263,8 @@ def apply_sld(layer, sld_xml):
 
 def _apply_raster_sld(layer, sld_xml):
     """Rebuild a ``RasterSymbolizer``'s colour map as a QGIS renderer."""
-    try:
-        root = ElementTree.fromstring(sld_xml)
-    except ElementTree.ParseError as exc:
-        debug_print(f"[GoPilot] Raster SLD will not parse: {exc}")
+    root = _parse_xml(sld_xml)
+    if root is None:
         return False
 
     symbolizer = _first(root, "RasterSymbolizer")
@@ -216,8 +283,8 @@ def _apply_raster_sld(layer, sld_xml):
     if opacity is not None:
         try:
             renderer.setOpacity(opacity)
-        except Exception:
-            pass
+        except Exception as exc:
+            debug_print(f"[GoPilot] Could not set the raster opacity: {exc}")
 
     try:
         layer.setRenderer(renderer)
@@ -461,8 +528,9 @@ def _renders_any_feature(layer):
     context = QgsExpressionContext()
     try:
         context.appendScope(QgsExpressionContextUtils.layerScope(layer))
-    except Exception:
-        pass
+    except Exception as exc:
+        # Only layer-level variables are lost; field filters still evaluate.
+        debug_print(f"[GoPilot] No layer scope for the style check: {exc}")
 
     expressions = [QgsExpression(text) for text in filters]
     request = QgsFeatureRequest().setLimit(MATCH_SAMPLE)

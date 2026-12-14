@@ -40,8 +40,6 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from xml.etree import ElementTree
-
 import markdown
 
 from . import design, icons, prefs
@@ -358,22 +356,30 @@ class _GfmExtension(markdown.extensions.Extension):
         # the surrounding syntax as stray text.
         md.inlinePatterns.register(
             _AutolinkInlineProcessor(
-                r"(?<![\(\[\"'>=])\b(https?://[^\s<>\)\]\"']+)"),
+                r"(?<![\(\[\"'>=])\b()(https?://[^\s<>\)\]\"']+)", "a"),
             "gfm_autolink", 45)
 
         md.treeprocessors.register(
             _TaskListProcessor(md), "gfm_tasklist", 20)
 
 
-class _AutolinkInlineProcessor(markdown.inlinepatterns.InlineProcessor):
-    """``https://example.com`` → a link, the way GFM does it."""
+class _AutolinkInlineProcessor(
+        markdown.inlinepatterns.SimpleTagInlineProcessor):
+    """``https://example.com`` → a link, the way GFM does it.
+
+    Built on ``SimpleTagInlineProcessor`` so that markdown creates the
+    ``<a>`` element. Creating it here would mean importing Python's ``xml``
+    package, which the QGIS plugin repository's scanner blocks even when
+    nothing is parsed. That base class takes its text from group 2, hence
+    the empty group 1 in the pattern.
+    """
 
     def handleMatch(self, m, data):
-        url = m.group(1)
+        url = m.group(2)
         # Trailing punctuation belongs to the sentence, not the URL: "see
         # https://rasid.ai." should not link the full stop.
         trimmed = url.rstrip(".,;:!?")
-        element = ElementTree.Element("a")
+        element, _start, _end = super().handleMatch(m, data)
         element.set("href", trimmed)
         element.text = trimmed
         return element, m.start(0), m.start(0) + len(trimmed)

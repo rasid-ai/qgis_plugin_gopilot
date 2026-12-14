@@ -536,7 +536,7 @@ def stylesheet_url(name, size=10, color="#000000", stroke=1.9, dpr=2.0):
 
     directory = os.path.join(tempfile.gettempdir(), "gopilot-icons")
     os.makedirs(directory, exist_ok=True)
-    digest = hashlib.md5(repr(key).encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:12]
     path = os.path.join(directory, f"{name}-{digest}.png")
     if not os.path.exists(path):
         pixmap(name, size, color, stroke=stroke, dpr=dpr).save(path, "PNG")
