@@ -57,7 +57,7 @@ Use Windows-style paths as arguments.
 ## 2. Running the checks
 
 ```bash
-# the whole suite (450 tests) — run on BOTH versions
+# the whole suite (454 tests) — run on BOTH versions
 "C:/Program Files/QGIS 3.36.3/bin/python-qgis.bat" scripts/run_tests.py
 "C:/Program Files/QGIS 4.0.1/bin/python-qgis.bat"  scripts/run_tests.py
 
@@ -85,6 +85,30 @@ is where plugin-level mistakes live (a lazy import that stopped being lazy, an
 Packaging a release is `python build_plugin.py`, which writes the installable
 zip. It has its own explicit file list — **add new top-level files to it**, or
 they are silently missing from the built plugin.
+
+### Before every upload: run the repository's security scan
+
+plugins.qgis.org runs Bandit on the upload and **blocks the version** when it
+finds critical issues. 0.3.0 was blocked this way, with Low severity findings
+listed as critical too, so treat every finding as blocking. A blocked
+version number is used up, so the fix has to go out under a new one. Run the
+same scan first, with ordinary Python (not QGIS's):
+
+```bash
+python -m pip install bandit        # once
+python -m bandit -q -r rasid_components rasid_plugin.py __init__.py resources.py
+```
+
+It must report no issues. This reproduced the website's 0.3.0 findings line
+for line. (`Test in comment: … is not a test name` warnings are harmless.)
+The patterns and what to write instead are in §3.5.
+
+Release checklist:
+
+1. `config.py` points at production (no `beta.`) and `DEBUG = False`.
+2. `version` in `metadata.txt` is new, with a changelog entry.
+3. Both suites, both smoke scripts and the Bandit scan are clean.
+4. `python build_plugin.py`, then upload `rasid_plugin.zip`.
 
 ---
 
@@ -133,6 +157,26 @@ be `False` in anything released. Check it before you commit.
 `login_dialog.py` has a commented-out `_add_uninstall_button` hook that
 uninstalls `keyring` for testing. It is deliberate — the maintainer uncomments
 it on purpose. Do not "clean it up".
+
+### 3.5 Code the plugin repository blocks
+
+Each of these blocked 0.3.0. `PluginRepositoryScanTest` catches them in the
+suite, but Bandit checks for much more, so still run the scan in §2.
+
+| Do not write | Write instead |
+|---|---|
+| any import of `xml.*`, even just to build an element | `layer_style._parse_xml()` to read XML; markdown's own processor classes to build HTML elements |
+| `hashlib.md5` / `sha1`, even for a cache file name | `hashlib.sha256` |
+| `except Exception: pass` or a bare `except: pass` | catch the specific exception, or log it with `debug_print` |
+
+Fix the code rather than adding `# nosec`. The existing `# nosec` comments in
+`venv_manager.py` and `login_dialog.py` are for `subprocess` calls that have
+no alternative; each gives its reason.
+
+### 3.6 No `supportsQt6` in `metadata.txt`
+
+It is deprecated and ignored. QGIS 4 support is declared by
+`qgisMaximumVersion=4.99` alone.
 
 ---
 
@@ -342,7 +386,7 @@ line up) — use it for any source-scanning assertion.
 | `rasid_components/processes_page.py` | the Processes/Solutions pane |
 | `rasid_components/prefs.py` | `QSettings` wrapper; preference keys |
 | `rasid_components/dependencies/` | the bundled venv and its manager |
-| `test/test_gopilot_dock.py` | the bulk of the suite (~450 tests) |
+| `test/test_gopilot_dock.py` | the bulk of the suite (~454 tests) |
 | `scripts/` | test runner and the two smoke scripts |
 
 ### Streaming

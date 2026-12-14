@@ -7,7 +7,7 @@ name=GoPilot
 qgisMinimumVersion=3.36
 qgisMaximumVersion=4.99
 description=Run cloud-based geospatial analysis and satellite workflows from Rasid. 
-version=0.3.0
+version=0.3.1
 author=RASID 
 email=info@rasid.ai
 
@@ -20,8 +20,9 @@ repository=https://github.com/rasid-ai/qgis_plugin_gopilot
 # Recommended items:
 
 hasProcessingProvider=no
-supportsQt6=True
-changelog=0.3.0
+changelog=0.3.1
+    - Safer parsing of server-supplied styles, and other fixes from the QGIS security scan
+    0.3.0
     - Redesigned interface on a shared design system matching the RASID web app, in light and dark themes
     - Result layers arrive styled with the server's style (SLD): vectors, and rasters when a style is provided
     - New result layers are added on top of the layer tree
